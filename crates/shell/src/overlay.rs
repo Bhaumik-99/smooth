@@ -227,11 +227,18 @@ impl Overlay {
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
-            1.0
-        } else {
-            0.55
+        use smooth_core::config::{Preset, Shadow};
+        if !st.cfg.look.shadow || st.cfg.look.preset == Preset::Flat || st.cfg.look.shadow_level == Shadow::Off {
+            return 0.0;
         }
+        let mult: f32 = match st.cfg.look.shadow_level {
+            Shadow::Off => 0.0,
+            Shadow::Soft => 0.45,
+            Shadow::Normal => 1.0,
+            Shadow::Deep => 1.5,
+        };
+        let base: f32 = if st.pal.dark { 1.0 } else { 0.55 };
+        (base * mult).min(1.6)
     }
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
@@ -508,7 +515,7 @@ impl Overlay {
         let mut v: Vec<_> = vec![];
         if self.side != Side::Here && !self.kept_off {
             // A thread at the edge brings the bar back.
-            let strip = (2.0 * k).round().max(2.0) as i32;
+            let strip = (3.0 * k).round().max(3.0) as i32;
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
@@ -519,7 +526,7 @@ impl Overlay {
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h, st.cfg.look.corners) * k) as i32));
         }
         if v != self.region {
             win::region(self.input, &v);

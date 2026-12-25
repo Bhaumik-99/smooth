@@ -25,6 +25,34 @@ pub fn file() -> Option<String> {
     }
 }
 
+/// Choose a `.toml` config file to import.
+pub fn config_open() -> Option<String> {
+    unsafe {
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        let name = HSTRING::from("Smooth config");
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.toml") }]).ok()?;
+        d.Show(None).ok()?;
+        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+    }
+}
+
+/// Choose where to export `config.toml`.
+pub fn config_save() -> Option<String> {
+    unsafe {
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL).ok()?;
+        let name = HSTRING::from("Smooth config");
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.toml") }]).ok()?;
+        d.SetDefaultExtension(w!("toml")).ok()?;
+        d.SetFileName(w!("smooth-config.toml")).ok()?;
+        d.Show(None).ok()?;
+        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+    }
+}
+
 /// Where the pointer is while a colour is being picked: x above, y below.
 static AT: AtomicI64 = AtomicI64::new(0);
 static STATE: AtomicU8 = AtomicU8::new(IDLE);

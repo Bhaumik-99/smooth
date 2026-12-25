@@ -65,6 +65,10 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// Imported config text from a `.toml` file.
+    ImportedConfig(String),
+    /// Result of exporting config to a path.
+    ExportedConfig(Result<String, String>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -467,6 +471,29 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
+        }
+    });
+}
+
+/// Let the user pick a `.toml` file to import settings from.
+pub fn import_config(link: &Link) {
+    let link = link.clone();
+    thread("import config", move || {
+        if let Some(p) = crate::pick::config_open() {
+            if let Ok(text) = std::fs::read_to_string(&p) {
+                link.send(Msg::ImportedConfig(text));
+            }
+        }
+    });
+}
+
+/// Let the user save a copy of their current settings.
+pub fn export_config(link: &Link, text: String) {
+    let link = link.clone();
+    thread("export config", move || {
+        if let Some(p) = crate::pick::config_save() {
+            let res = std::fs::write(&p, text).map(|()| p).map_err(|e| e.to_string());
+            link.send(Msg::ExportedConfig(res));
         }
     });
 }

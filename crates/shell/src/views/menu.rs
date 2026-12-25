@@ -3,10 +3,12 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::Hide;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -89,9 +91,23 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
+            let auto_hide = st.cfg.bar.hide != Hide::Never;
+            let hide_taskbar = st.cfg.general.replace_taskbar;
             v.extend([
+                i(g::BRUSH, tr("UI style"), Act::Open(What::Style)),
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(
+                    g::HIDE,
+                    if auto_hide { tr("Keep bar visible") } else { tr("Auto-hide bar") },
+                    Act::Set(Rc::new(|c| c.bar.hide = if c.bar.hide == Hide::Never { Hide::Covered } else { Hide::Never })),
+                ),
+                i(
+                    g::SCREEN,
+                    if hide_taskbar { tr("Show Windows taskbar") } else { tr("Hide Windows taskbar") },
+                    Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true)),
+                ),
+                i(g::INFO, tr("Tips and shortcuts"), Act::Open(What::Welcome(3))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -108,7 +124,17 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
-        Menu::Tray(pid) => vec![bad(g::STOP, tr("End task"), Act::EndProcess(*pid))],
+        Menu::Tray(idx, pid) => {
+            let key = st.tray_key(*idx);
+            let mut v = vec![];
+            if !key.is_empty() {
+                let pinned = st.cfg.bar.pinned_tray.contains(&key);
+                v.push(i(if pinned { g::UNPIN } else { g::PIN }, if pinned { tr("Unpin from the bar") } else { tr("Pin to the bar") }, Act::TrayPin(key)));
+                v.push(None);
+            }
+            v.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
+            v
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![

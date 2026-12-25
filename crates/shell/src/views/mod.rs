@@ -6,6 +6,7 @@ pub mod menu;
 pub mod quick;
 pub mod settings;
 pub mod start;
+pub mod style;
 pub mod switcher;
 pub mod update;
 pub mod welcome;
@@ -56,6 +57,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
+        What::Style => tr("UI style").into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
@@ -72,8 +74,8 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | APPS,
+        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | TRAY | ICONS,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -91,6 +93,7 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
+        What::Style => VIEW | EDIT,
         What::Windows(_) | What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
@@ -145,6 +148,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Style => ("style".into(), format!("{:?}", st.style_tab)),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -163,6 +167,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
+        What::Style => style::size(st, ctx),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
@@ -181,14 +186,23 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
-    match w {
-        What::Island(_) => (h / 2.0).min(24.0),
-        What::Menu(_) => 18.0,
-        What::Carried(_) => 15.0,
-        What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
-        _ => 28.0,
+pub fn radius(w: &What, h: f32, corners: smooth_core::config::Corners) -> f32 {
+    use smooth_core::config::Corners;
+    match (corners, w) {
+        (Corners::Sharp, What::Island(_)) => 5.0,
+        (Corners::Sharp, What::Menu(_) | What::Tip(_)) => 6.0,
+        (Corners::Sharp, _) => 8.0,
+        (Corners::Rounded, What::Island(_)) => 12.0,
+        (Corners::Rounded, What::Menu(_)) => 12.0,
+        (Corners::Rounded, What::Tip(_)) => 8.0,
+        (Corners::Rounded, What::Carried(_)) => 10.0,
+        (Corners::Rounded, _) => 16.0,
+        (Corners::Pill, What::Island(_)) => (h / 2.0).min(24.0),
+        (Corners::Pill, What::Menu(_)) => 18.0,
+        (Corners::Pill, What::Carried(_)) => 15.0,
+        (Corners::Pill, What::Tip(_)) => 11.0,
+        (Corners::Pill, What::Widget(_) | What::Weather | What::Style | What::Windows(_)) => 24.0,
+        (Corners::Pill, _) => 28.0,
     }
 }
 
@@ -204,6 +218,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
+        What::Style => style::draw(ui),
         What::Menu(m) => menu::draw(ui, m),
         What::Tip(t) => {
             let mut a = ui.p.area();
@@ -228,6 +243,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
+        What::Style => style::body(ui),
         _ => {}
     }
 }

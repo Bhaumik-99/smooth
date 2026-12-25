@@ -144,28 +144,33 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+        Self::styled(dark, accent, strength, false, false, true, false)
+    }
+    pub fn styled(dark: bool, accent: Color, strength: f32, oled: bool, high_contrast: bool, rim_on: bool, mono: bool) -> Self {
         let (h, _, _) = accent.hsl();
+        let sat = if mono { 0.0 } else { 1.0 };
         let strength = strength.clamp(0.3, 0.95);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
-        if dark {
-            let base = Color::from_hsl(h, 0.16, 0.075);
-            let deep = Color::from_hsl(h, 0.20, 0.055);
+        let mut p = if dark {
+            let base = if oled { rgb(0x000000) } else { Color::from_hsl(h, 0.16 * sat, 0.075) };
+            let deep = if oled { rgb(0x000000) } else { Color::from_hsl(h, 0.20 * sat, 0.055) };
+            let alpha = if oled { strength.max(0.86) } else { strength };
             Self {
                 dark,
-                text: rgb(0xf6f6f8),
-                dim: Color::WHITE.alpha(0.66),
-                faint: Color::WHITE.alpha(0.42),
-                card: Color::WHITE.alpha(0.065),
-                track: Color::WHITE.alpha(0.12),
-                well: Color::WHITE.alpha(0.065),
-                raised: Color::WHITE.alpha(0.17),
+                text: if high_contrast { Color::WHITE } else { rgb(0xf6f6f8) },
+                dim: Color::WHITE.alpha(if high_contrast { 0.85 } else { 0.66 }),
+                faint: Color::WHITE.alpha(if high_contrast { 0.62 } else { 0.42 }),
+                card: Color::WHITE.alpha(if oled { 0.05 } else if high_contrast { 0.11 } else { 0.065 }),
+                track: Color::WHITE.alpha(if high_contrast { 0.20 } else { 0.12 }),
+                well: Color::WHITE.alpha(if oled { 0.05 } else { 0.065 }),
+                raised: Color::WHITE.alpha(if high_contrast { 0.24 } else { 0.17 }),
                 glow: Color::WHITE.alpha(0.065),
-                line: Color::WHITE.alpha(0.09),
+                line: Color::WHITE.alpha(if high_contrast { 0.24 } else { 0.09 }),
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
-                solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
+                tint: (base.alpha(alpha), deep.alpha((alpha + 0.08).min(0.98))),
+                solid: if oled { rgb(0x020204) } else { Color::from_hsl(h, 0.10 * sat, 0.09) },
+                rim: Color::WHITE.alpha(if high_contrast { 0.42 } else if oled { 0.12 } else { 0.16 }),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
@@ -173,32 +178,36 @@ impl Palette {
         } else {
             // White glass needs more body than black, or a dark wallpaper makes it look dirty.
             let strength = 1.0 - (1.0 - strength) * 0.62;
-            let base = Color::from_hsl(h, 0.30, 0.97);
+            let base = if high_contrast { Color::WHITE } else { Color::from_hsl(h, 0.30 * sat, 0.97) };
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
                 accent = accent.mix(Color::BLACK, 0.06);
             }
             Self {
                 dark,
-                text: rgb(0x16161a),
-                dim: Color::BLACK.alpha(0.62),
-                faint: Color::BLACK.alpha(0.44),
-                card: Color::WHITE.alpha(0.46),
-                track: Color::BLACK.alpha(0.08),
+                text: if high_contrast { Color::BLACK } else { rgb(0x16161a) },
+                dim: Color::BLACK.alpha(if high_contrast { 0.82 } else { 0.62 }),
+                faint: Color::BLACK.alpha(if high_contrast { 0.62 } else { 0.44 }),
+                card: Color::WHITE.alpha(if high_contrast { 0.72 } else { 0.46 }),
+                track: Color::BLACK.alpha(if high_contrast { 0.15 } else { 0.08 }),
                 well: Color::BLACK.alpha(0.055),
                 raised: Color::WHITE.alpha(0.88),
                 glow: Color::BLACK.alpha(0.045),
-                line: Color::BLACK.alpha(0.08),
+                line: Color::BLACK.alpha(if high_contrast { 0.24 } else { 0.08 }),
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
-                solid: Color::from_hsl(h, 0.16, 0.95),
-                rim: Color::WHITE.alpha(0.7),
+                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35 * sat, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
+                solid: if high_contrast { Color::WHITE } else { Color::from_hsl(h, 0.16 * sat, 0.95) },
+                rim: if high_contrast { Color::BLACK.alpha(0.32) } else { Color::WHITE.alpha(0.7) },
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xdc2626),
             }
+        };
+        if !rim_on {
+            p.rim = Color::BLACK.alpha(0.0);
         }
+        p
     }
 }
 

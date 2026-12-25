@@ -37,6 +37,8 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    /// Compact UI style picker opened directly from the bar.
+    Style,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -67,7 +69,7 @@ pub enum Menu {
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
-    Tray(u32),
+    Tray(usize, u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +98,14 @@ pub enum Tab {
     Notes,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StyleTab {
+    #[default]
+    Look,
+    Bar,
+    Islands,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
@@ -113,6 +123,12 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Search across all Settings pages.
+    Settings,
+    /// Add a custom search shortcut (`prefix https://…`).
+    Shortcut,
+    /// Custom `#rrggbb` accent colour.
+    Accent,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +182,7 @@ pub enum Act {
     TimerPause,
     TimerStop,
     Tab(Tab),
+    StyleTab(StyleTab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
@@ -202,6 +219,8 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    TrayPin(String),
+    MoveIsland(Island, i8),
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -209,6 +228,10 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    ResetConfig,
+    ExportConfig,
+    ImportConfig,
+    InstallSelf,
     Autostart(bool),
     ClaudeSetup,
     /// Ask for a new version now.
@@ -379,6 +402,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// Stable keys matching `tray` by index, for pinning onto the status island.
+    pub tray_keys: Vec<String>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -398,6 +423,7 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    pub style_tab: StyleTab,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -414,6 +440,7 @@ pub struct State {
     pub monitor: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub installed: bool,
 }
 
 impl State {
@@ -461,6 +488,7 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tray_keys: vec![],
             weather: None,
             towns: vec![],
             events: vec![],
@@ -477,6 +505,7 @@ impl State {
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
+            style_tab: StyleTab::Look,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),
@@ -491,10 +520,22 @@ impl State {
             monitor: 0,
             claude_ready: false,
             autostart: false,
+            installed: false,
         }
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
+    }
+    pub fn tray_key(&self, i: usize) -> String {
+        self.tray_keys.get(i).cloned().unwrap_or_default()
+    }
+    pub fn tray_name(&self, i: usize) -> String {
+        let Some(t) = self.tray.get(i) else { return String::new() };
+        let first = t.tip.lines().next().unwrap_or("").trim();
+        if !first.is_empty() {
+            return first.to_string();
+        }
+        self.tray_keys.get(i).and_then(|k| k.split(':').next()).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| smooth_core::i18n::tr("App in the background").to_string())
     }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;
@@ -506,6 +547,37 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    pub fn clock_now(&self) -> String {
+        let mins = smooth_core::date::minutes(self.now);
+        if !self.cfg.bar.show_seconds {
+            return self.clock(mins);
+        }
+        let sec = self.now.rem_euclid(60);
+        let h = mins / 60;
+        let m = mins % 60;
+        if self.h24() {
+            format!("{h:02}:{m:02}:{sec:02}")
+        } else {
+            let (h12, ap) = match h {
+                0 => (12, "AM"),
+                1..=11 => (h, "AM"),
+                12 => (12, "PM"),
+                _ => (h - 12, "PM"),
+            };
+            format!("{h12}:{m:02}:{sec:02} {ap}")
+        }
+    }
+    pub fn clock_sample(&self) -> String {
+        if self.cfg.bar.show_seconds {
+            if self.h24() {
+                "20:00:00".into()
+            } else {
+                "12:00:00 PM".into()
+            }
+        } else {
+            self.clock(20 * 60)
+        }
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())

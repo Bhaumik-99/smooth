@@ -24,6 +24,10 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth";
 
+pub fn is_installed() -> bool {
+    let to = home().join("smooth.exe");
+    exe().to_string_lossy().eq_ignore_ascii_case(&to.to_string_lossy()) && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some()
+}
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }

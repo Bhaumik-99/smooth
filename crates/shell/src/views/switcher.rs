@@ -26,11 +26,12 @@ fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
+    let hint = if st.cfg.general.switcher_hint && st.draft(Field::Filter).is_empty() && n > 0 { 26.0 } else { 0.0 };
     if n == 0 {
         return (380.0, 130.0 + filter);
     }
     let (cols, w, h) = grid(n, ctx);
-    ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter)
+    ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter + hint)
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -44,6 +45,11 @@ pub fn draw(ui: &mut Ui) {
     }
     if st.switch.is_empty() {
         return ui.empty(a, g::WINDOW, tr("No windows"), if st.draft(Field::Filter).is_empty() { "" } else { tr("Nothing matches") });
+    }
+    if st.cfg.general.switcher_hint && st.draft(Field::Filter).is_empty() {
+        let foot = a.cut_bottom(22.0);
+        a.cut_bottom(4.0);
+        ui.center(tr("Type to filter · 1–9 jump · Del close"), foot, 11.5, 400, c.faint);
     }
     let (cols, w, h) = grid(st.switch.len(), ui.ctx);
     let left = a.cx() - cols as f32 * w / 2.0;

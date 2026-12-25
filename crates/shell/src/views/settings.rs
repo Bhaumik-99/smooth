@@ -63,12 +63,18 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(page(p).1, head, 20.0, 600, c.text);
+    head.cut_right(10.0);
+    let search_w = (head.w * 0.44).clamp(160.0, 240.0);
+    ui.field(head.cut_right(search_w).inset(0.0, 4.0), Field::Settings, tr("Search settings"), Some(g::SEARCH), 13.0);
+    head.cut_right(10.0);
+    let filter = ui.st.draft(Field::Settings).trim().to_string();
+    let heading = if filter.is_empty() { page(p).1 } else { tr("Search results") };
+    ui.text(heading, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
     let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
-        rows(&mut l, p);
+        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true, filter: filter.clone(), shown: 0 };
+        render_pages(&mut l, p);
         1e5 - l.a.h
     };
     ui.out.body = Some((a, h + 12.0));
@@ -76,19 +82,42 @@ pub fn draw(ui: &mut Ui, p: Page) {
 
 pub fn body(ui: &mut Ui, p: Page) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false }, p);
+    let filter = ui.st.draft(Field::Settings).trim().to_string();
+    let mut l = List { ui, a, dry: false, filter, shown: 0 };
+    render_pages(&mut l, p);
+    if !l.filter.is_empty() && l.shown == 0 {
+        l.ui.empty(a, g::SEARCH, tr("Nothing found"), l.ui.st.draft(Field::Settings));
+    }
+}
+
+fn render_pages(l: &mut List, p: Page) {
+    if l.filter.is_empty() {
+        rows(l, p);
+    } else {
+        for x in Page::ALL {
+            rows(l, x);
+        }
+    }
 }
 
 struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    filter: String,
+    shown: usize,
 }
 
 type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
+    fn matches(&self, title: &str, sub: &str) -> bool {
+        self.filter.is_empty() || smooth_core::search::score(&self.filter, title).is_some() || (!sub.is_empty() && smooth_core::search::score(&self.filter, sub).is_some())
+    }
     fn section(&mut self, s: &str) {
+        if !self.filter.is_empty() {
+            return;
+        }
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
@@ -100,6 +129,10 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        if !self.matches(title, sub) {
+            return None;
+        }
+        self.shown += 1;
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -152,6 +185,9 @@ impl List<'_, '_, '_> {
         }
     }
     fn note(&mut self, s: &str) {
+        if !self.filter.is_empty() {
+            return;
+        }
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -195,12 +231,24 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
+            if !st.installed {
+                l.button(tr("Install Smooth"), tr("Copy to your programs with a Start shortcut"), tr("Install"), Act::InstallSelf);
+            }
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.section(tr("Backup"));
+            l.button(tr("Export settings"), tr("Save a copy of your config.toml"), tr("Export"), Act::ExportConfig);
+            l.button(tr("Import settings"), tr("Load settings from a config.toml file"), tr("Import"), Act::ImportConfig);
+            l.button(tr("Reset settings"), tr("Restore all Smooth settings to defaults"), tr("Reset"), Act::ResetConfig);
         }
         Page::Look => {
             l.section(tr("Glass"));
+            l.pick(
+                tr("Style preset"),
+                "",
+                picks!(cfg.look.preset, look.preset; tr("Default") => Preset::Default, tr("OLED") => Preset::Oled, tr("Frosted") => Preset::Frosted, tr("Flat") => Preset::Flat, tr("Contrast") => Preset::Contrast),
+            );
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
                 tr("Background"),
@@ -212,6 +260,17 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
             accent(l);
+            l.field(tr("Custom accent hex"), tr("Type any #rrggbb colour; empty uses wallpaper"), Field::Accent, "#7aa2f7");
+            l.pick(tr("Corners"), "", picks!(cfg.look.corners, look.corners; tr("Pill shape") => Corners::Pill, tr("Rounded") => Corners::Rounded, tr("Sharp") => Corners::Sharp));
+            l.pick(tr("Density"), "", picks!(cfg.look.density, look.density; tr("Compact") => Density::Compact, tr("Normal") => Density::Normal, tr("Spacious") => Density::Spacious));
+            l.toggle(tr("Glass border"), tr("Subtle outline around islands and panels"), cfg.look.rim, |c| c.look.rim ^= true);
+            l.toggle(tr("Neutral glass"), tr("Keep glass monochrome without accent tint"), cfg.look.mono_glass, |c| c.look.mono_glass ^= true);
+            l.pick(
+                tr("Shadow depth"),
+                "",
+                picks!(cfg.look.shadow_level, look.shadow_level; tr("Off") => Shadow::Off, tr("Soft") => Shadow::Soft, tr("Normal") => Shadow::Normal, tr("Deep") => Shadow::Deep),
+            );
+            l.toggle(tr("Drop shadows"), "", cfg.look.shadow, |c| c.look.shadow ^= true);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
@@ -225,19 +284,73 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.pick(
+                tr("Bar layout"),
+                tr("Floating islands, unified dock, or full-width bar"),
+                picks!(cfg.bar.dock, bar.dock; tr("Islands") => Dock::Islands, tr("Unified") => Dock::Unified, tr("Full") => Dock::Full),
+            );
+            l.pick(tr("Bar alignment"), "", picks!(cfg.bar.align, bar.align; tr("Left") => BarAlign::Left, tr("Center") => BarAlign::Center, tr("Right") => BarAlign::Right));
+            l.pick(tr("Bar height"), "", picks!(cfg.bar.height, bar.height; tr("Slim") => BarHeight::Slim, tr("Normal") => BarHeight::Normal, tr("Tall") => BarHeight::Tall));
+            l.pick(
+                tr("Active indicator"),
+                "",
+                picks!(cfg.bar.indicator, bar.indicator; tr("Pill") => Indicator::Pill, tr("Dot") => Indicator::Dot, tr("Line") => Indicator::Line, tr("Glow") => Indicator::Glow, tr("None") => Indicator::None),
+            );
+            l.pick(
+                tr("Pill when idle"),
+                "",
+                picks!(cfg.bar.pill_idle, bar.pill_idle; tr("Greeting") => PillIdle::Greeting, tr("Minimal") => PillIdle::Minimal, tr("Clock") => PillIdle::Clock, tr("Window") => PillIdle::Window, tr("Search") => PillIdle::Search),
+            );
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+            l.toggle(tr("Only windows on this screen"), tr("Each monitor shows apps open on it plus pinned apps"), cfg.bar.monitor_apps, |c| c.bar.monitor_apps ^= true);
+            l.toggle(tr("Show seconds"), "", cfg.bar.show_seconds, |c| c.bar.show_seconds ^= true);
+            l.toggle(tr("Show date"), "", cfg.bar.show_date, |c| c.bar.show_date ^= true);
             l.pick(
                 tr("Hide by itself"),
-                tr("Touch the edge of the screen to bring it back"),
+                tr("Move the pointer near the bar area to bring it back"),
                 picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
             );
             match cfg.bar.hide {
                 Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
-                Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-                Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+                Hide::Covered | Hide::Always => {
+                    let cur = cfg.bar.reveal_px;
+                    l.pick(
+                        tr("Reveal sensitivity"),
+                        tr("How close the pointer comes before the bar appears"),
+                        &[
+                            (tr("Edge"), cur <= 16.0, Rc::new(|c: &mut Config| c.bar.reveal_px = 12.0) as Change),
+                            (tr("Near"), cur > 16.0 && cur <= 48.0, Rc::new(|c: &mut Config| c.bar.reveal_px = 36.0) as Change),
+                            (tr("Wide"), cur > 48.0, Rc::new(|c: &mut Config| c.bar.reveal_px = 64.0) as Change),
+                        ],
+                    );
+                    l.pick(
+                        tr("Stay visible for"),
+                        tr("How long the bar stays up after the pointer leaves"),
+                        picks!(cfg.bar.hold_secs, bar.hold_secs; "1 s" => 1, "3 s" => 3, "5 s" => 5, "10 s" => 10),
+                    );
+                    l.note(if cfg.bar.hide == Hide::Covered {
+                        tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")
+                    } else {
+                        tr("The pill still comes out for notifications, codes and the volume.")
+                    });
+                }
+            }
+            l.section(tr("Bar order"));
+            l.note(tr("Use the arrows here or drag islands along the bar to arrange them."));
+            let total = cfg.bar.order.len();
+            for (idx, i) in cfg.bar.order.iter().copied().enumerate() {
+                if let Some(q) = l.row(island_name(i), "", 76.0) {
+                    let right = rect(q.right() - 32.0, q.cy() - 15.0, 32.0, 30.0);
+                    let left = rect(right.x - 38.0, q.cy() - 15.0, 32.0, 30.0);
+                    if idx > 0 {
+                        l.ui.icon_button(left, g::LEFT, tr("Move left"), Act::MoveIsland(i, -1));
+                    }
+                    if idx + 1 < total {
+                        l.ui.icon_button(right, g::RIGHT, tr("Move right"), Act::MoveIsland(i, 1));
+                    }
+                }
             }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
@@ -245,9 +358,24 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
+            l.toggle(tr("Active app highlight and count badges"), "", cfg.bar.app_badges, |c| c.bar.app_badges ^= true);
+            l.toggle(tr("Hover previews"), tr("Show live window previews when pointing at apps"), cfg.bar.previews, |c| c.bar.previews ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
+            }
+            let tray_list: Vec<usize> = st.tray.iter().enumerate().filter(|(_, t)| !t.hidden && !t.of_windows() && t.image.is_some()).map(|(i, _)| i).collect();
+            if !tray_list.is_empty() {
+                l.section(tr("Pinned tray icons"));
+                l.note(tr("Show chosen background icons directly on the bar."));
+                for idx in tray_list {
+                    let key = st.tray_key(idx);
+                    if key.is_empty() {
+                        continue;
+                    }
+                    let on = cfg.bar.pinned_tray.contains(&key);
+                    l.switch(&st.tray_name(idx), "", on, Act::TrayPin(key));
+                }
             }
         }
         Page::Home => {
@@ -258,6 +386,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+            l.toggle(tr("Album art backdrop"), tr("Tinted gradient behind the music player"), cfg.home.art_backdrop, |c| c.home.art_backdrop ^= true);
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
@@ -272,6 +401,14 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.section(tr("Web shortcuts"));
+            for (prefix, url) in &cfg.search.shortcuts {
+                let gone = prefix.clone();
+                l.button(prefix, &short_url(url), tr("Remove"), Act::Set(Rc::new(move |c| {
+                    c.search.shortcuts.remove(&gone);
+                })));
+            }
+            l.field(tr("Add shortcut"), tr("Type prefix and URL, e.g. r https://reddit.com/search?q="), Field::Shortcut, "r https://…");
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
@@ -299,24 +436,71 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
         Page::Keys => {
+            let hk = if cfg.general.home_shortcut.is_empty() { "H" } else { &cfg.general.home_shortcut };
+            let qk = if cfg.general.quick_shortcut.is_empty() { "A" } else { &cfg.general.quick_shortcut };
+            let tk = if cfg.general.tray_shortcut.is_empty() { "B" } else { &cfg.general.tray_shortcut };
+            let ck = if cfg.general.clips_shortcut.is_empty() { "V" } else { &cfg.general.clips_shortcut };
             l.section(tr("Taken over from Windows"));
-            l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
+            l.toggle(tr("Windows key"), tr("Start, Win+1–9, quick settings, tray, search"), cfg.general.win_key, |c| c.general.win_key ^= true);
+            l.toggle(tr("Home panel shortcut"), tr("Open the pill and home panel from the keyboard"), cfg.general.home_key, |c| c.general.home_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
+            l.toggle(tr("Switcher hints"), tr("Show filter and keyboard hints in Alt+Tab"), cfg.general.switcher_hint, |c| c.general.switcher_hint ^= true);
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
-                "Win+V",
+                &format!("Win+{ck}"),
                 if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") },
                 cfg.general.clips_key,
                 |c| c.general.clips_key ^= true,
             );
+            l.section(tr("Remap shortcuts"));
+            l.pick(
+                tr("Home panel key"),
+                "",
+                &[
+                    ("Win+H", hk.eq_ignore_ascii_case("H"), Rc::new(|c: &mut Config| c.general.home_shortcut = "H".into()) as Change),
+                    ("Win+J", hk.eq_ignore_ascii_case("J"), Rc::new(|c: &mut Config| c.general.home_shortcut = "J".into()) as Change),
+                    ("Win+O", hk.eq_ignore_ascii_case("O"), Rc::new(|c: &mut Config| c.general.home_shortcut = "O".into()) as Change),
+                    ("Win+P", hk.eq_ignore_ascii_case("P"), Rc::new(|c: &mut Config| c.general.home_shortcut = "P".into()) as Change),
+                ],
+            );
+            l.pick(
+                tr("Quick settings key"),
+                "",
+                &[
+                    ("Win+A", qk.eq_ignore_ascii_case("A"), Rc::new(|c: &mut Config| c.general.quick_shortcut = "A".into()) as Change),
+                    ("Win+K", qk.eq_ignore_ascii_case("K"), Rc::new(|c: &mut Config| c.general.quick_shortcut = "K".into()) as Change),
+                    ("Win+U", qk.eq_ignore_ascii_case("U"), Rc::new(|c: &mut Config| c.general.quick_shortcut = "U".into()) as Change),
+                ],
+            );
+            l.pick(
+                tr("Tray icons key"),
+                "",
+                &[
+                    ("Win+B", tk.eq_ignore_ascii_case("B"), Rc::new(|c: &mut Config| c.general.tray_shortcut = "B".into()) as Change),
+                    ("Win+T", tk.eq_ignore_ascii_case("T"), Rc::new(|c: &mut Config| c.general.tray_shortcut = "T".into()) as Change),
+                ],
+            );
+            l.pick(
+                tr("Clipboard key"),
+                "",
+                &[
+                    ("Win+V", ck.eq_ignore_ascii_case("V"), Rc::new(|c: &mut Config| c.general.clips_shortcut = "V".into()) as Change),
+                    ("Win+C", ck.eq_ignore_ascii_case("C"), Rc::new(|c: &mut Config| c.general.clips_shortcut = "C".into()) as Change),
+                ],
+            );
             l.section(tr("All shortcuts"));
+            let win_h = format!("Win + {hk}");
+            let win_a = format!("Win + {qk}");
+            let win_b = format!("Win + {tk}");
+            let win_v = format!("Win + {ck}");
             for (k, t) in [
                 ("Win", tr("Start and search")),
+                (win_h.as_str(), tr("Home panel")),
                 ("Win + 1…9", tr("Open or switch to an app on the bar")),
                 ("Win + Shift + 1…9", tr("New window of that app")),
-                ("Win + A", tr("Quick settings")),
-                ("Win + B", tr("Apps in the background")),
-                ("Win + V", tr("What you copied")),
+                (win_a.as_str(), tr("Quick settings")),
+                (win_b.as_str(), tr("Apps in the background")),
+                (win_v.as_str(), tr("What you copied")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
                 ("Esc", tr("Close")),
@@ -328,6 +512,7 @@ fn rows(l: &mut List, p: Page) {
                     l.ui.center(k, r, 12.5, 600, l.ui.c.dim);
                 }
             }
+            l.button(tr("Tips and shortcuts"), tr("Quick guide to gestures and shortcuts"), tr("Open"), Act::Open(What::Welcome(3)));
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
         }
         Page::Ai => {
@@ -437,6 +622,10 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            if !st.installed {
+                l.button(tr("Install Smooth"), tr("Copy to your programs with a Start shortcut"), tr("Install"), Act::InstallSelf);
+            }
+            l.button(tr("Tips and shortcuts"), tr("Quick guide to gestures and shortcuts"), tr("Open"), Act::Open(What::Welcome(3)));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

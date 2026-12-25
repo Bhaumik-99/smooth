@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Preset, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -56,6 +56,8 @@ pub enum Tick {
     /// What is being dragged hangs straight again.
     Level,
     Reveal,
+    /// Light proximity check while the bar is hidden so moving near the bar area reveals it.
+    Edge,
     /// Is the window on the pointer still wanted there?
     Haul,
     /// Icons of what is being started hop again.
@@ -177,6 +179,8 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    /// Keep the auto-hidden bar visible until at least this time (3 s hold).
+    revealed_until: Option<Instant>,
     pub game: bool,
     visible: bool,
     listening: bool,
@@ -232,6 +236,7 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        st.installed = crate::install::is_installed();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track)),
@@ -275,6 +280,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            revealed_until: None,
             game: false,
             visible: true,
             listening: false,
@@ -442,6 +448,12 @@ impl App {
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        let hidden_watch = self.visible && !self.game && self.screens.iter().any(|s| s.side != Side::Here && !self.covered.contains(&s.m.id));
+        if hidden_watch && !self.waiting(Tick::Edge) {
+            self.after(Tick::Edge, 80);
+        } else if !hidden_watch {
+            self.cancel(Tick::Edge);
+        }
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -470,7 +482,7 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if home && playing || bar && self.st.cfg.bar.show_seconds {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -504,6 +516,10 @@ impl App {
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
+                if self.st.cfg.bar.show_seconds {
+                    self.st.now = util::local_now();
+                    self.dirty |= topic::CLOCK;
+                }
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
@@ -559,9 +575,23 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.in_reveal_zone(s)) {
                     self.revealed = Some(s.m.id);
+                    self.revealed_until = Some(Instant::now() + Duration::from_secs(self.st.cfg.bar.hold_secs as u64));
                     self.look_around();
+                }
+            }
+            Tick::Edge => {
+                let hit = self.screens.iter().enumerate().find(|(_, s)| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.in_reveal_zone(s)).map(|(i, s)| (i, s.m.id));
+                if let Some((n, id)) = hit {
+                    if let Some(x) = self.along(&self.screens[n]) {
+                        self.screens[n].touched(&self.st, self.motion, x);
+                    }
+                    self.revealed = Some(id);
+                    self.revealed_until = Some(Instant::now() + Duration::from_secs(self.st.cfg.bar.hold_secs as u64));
+                    self.look_around();
+                } else if self.visible && !self.game && self.screens.iter().any(|s| s.side != Side::Here && !self.covered.contains(&s.m.id)) {
+                    self.after(Tick::Edge, 80);
                 }
             }
             Tick::Hop => self.hop(),
@@ -1034,6 +1064,14 @@ impl App {
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
+            Msg::ImportedConfig(text) => {
+                let mut parsed = Config::parse(&text);
+                parsed.general.welcomed = true;
+                self.set(move |c| *c = parsed);
+                self.say(tr("Settings imported"), "");
+            }
+            Msg::ExportedConfig(Ok(path)) => self.say(tr("Settings exported"), &path),
+            Msg::ExportedConfig(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1048,11 +1086,23 @@ impl App {
             Lang::En => false,
             Lang::Pl => true,
         });
-        let dark = match cfg.look.theme {
-            Theme::Dark => true,
-            Theme::Light => false,
-            Theme::Auto => sys.dark,
+        let oled = cfg.look.preset == Preset::Oled;
+        let contrast = cfg.look.preset == Preset::Contrast;
+        let dark = if oled {
+            true
+        } else {
+            match cfg.look.theme {
+                Theme::Dark => true,
+                Theme::Light => false,
+                Theme::Auto => sys.dark,
+            }
         };
+        let tint = match cfg.look.preset {
+            Preset::Frosted => cfg.look.tint.min(0.45),
+            Preset::Flat => cfg.look.tint.max(0.88),
+            _ => cfg.look.tint,
+        };
+        let rim = cfg.look.rim && cfg.look.preset != Preset::Flat;
         let accent = Color::parse(&cfg.look.accent).unwrap_or(self.st.accent);
         self.motion = Motion {
             style: if cfg.look.style == MotionStyle::Calm { Style::Calm } else { Style::Springy },
@@ -1063,7 +1113,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = Palette::styled(dark, accent, tint, oled, contrast, rim, cfg.look.mono_glass);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1156,7 +1206,12 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
-        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
+        keys::HOME.store(on && g.home_key, Relaxed);
+        keys::HOME_VK.store(smooth_core::config::shortcut_vk(&g.home_shortcut, 0x48), Relaxed);
+        keys::QUICK_VK.store(smooth_core::config::shortcut_vk(&g.quick_shortcut, 0x41), Relaxed);
+        keys::TRAY_VK.store(smooth_core::config::shortcut_vk(&g.tray_shortcut, 0x42), Relaxed);
+        keys::CLIPS_VK.store(smooth_core::config::shortcut_vk(&g.clips_shortcut, 0x56), Relaxed);
+        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips || g.home_key) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1301,13 +1356,23 @@ impl App {
             self.dirty |= topic::CLOCK;
         }
         if let Some(m) = self.revealed {
-            // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
-            if !near && !busy {
+            // Shown by the pointer at the edge; stays up for at least 3 s after the pointer leaves.
+            if covered.contains(&m) {
                 self.revealed = None;
+                self.revealed_until = None;
             } else {
-                self.after(Tick::Look, 400);
+                let near = self.screens.iter().any(|s| s.m.id == m && self.near(s));
+                let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+                let now = Instant::now();
+                if near || busy {
+                    self.revealed_until = Some(now + Duration::from_secs(self.st.cfg.bar.hold_secs as u64));
+                    self.after(Tick::Look, 300);
+                } else if self.revealed_until.is_some_and(|t| now < t) {
+                    self.after(Tick::Look, 250);
+                } else {
+                    self.revealed = None;
+                    self.revealed_until = None;
+                }
             }
         }
         self.covered = covered;
@@ -1324,7 +1389,8 @@ impl App {
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
-                self.after(Tick::Look, 400);
+                self.revealed_until = Some(Instant::now() + Duration::from_secs(self.st.cfg.bar.hold_secs as u64));
+                self.after(Tick::Look, 300);
             }
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
@@ -1381,8 +1447,11 @@ impl App {
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
     }
+    pub fn in_reveal_zone(&self, s: &Overlay) -> bool {
+        self.depth(s).is_some_and(|d| (d as f32) <= (self.st.cfg.bar.reveal_px * s.scale).max(6.0))
+    }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+        self.depth(s).is_some_and(|d| (d as f32) < (self.st.cfg.bar.reveal_px + 60.0).max(96.0) * s.scale)
     }
 
     fn power(&mut self) {
@@ -1436,7 +1505,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Quick(_) | What::Style => Island::Status,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
@@ -1522,11 +1591,13 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Accent, &c.look.accent)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                self.st.drafts.entry(Field::Settings).or_default();
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                self.st.installed = crate::install::is_installed();
             }
             _ => {}
         }
@@ -1651,6 +1722,22 @@ impl App {
                     icons.insert(format!("tray:{i}"), b);
                 }
                 drop(icons);
+                self.st.tray_keys = v
+                    .iter()
+                    .map(|t| {
+                        let pid = tray::owner_pid(t);
+                        let exe = util::process_path(pid).unwrap_or_default();
+                        let stem = if !exe.is_empty() { util::file_stem(&exe).to_lowercase() } else { String::new() };
+                        let tip = t.tip.lines().next().unwrap_or("").trim().to_lowercase();
+                        if !stem.is_empty() {
+                            format!("{stem}:{}", t.uid)
+                        } else if !tip.is_empty() {
+                            tip
+                        } else {
+                            format!("uid:{}", t.uid)
+                        }
+                    })
+                    .collect();
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
             }
@@ -1837,7 +1924,20 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
+            (
+                g.replace_taskbar,
+                g.win_key,
+                g.alt_tab,
+                g.media_keys,
+                g.clips_key && c.feeds.clipboard,
+                g.home_key,
+                g.home_shortcut.clone(),
+                g.quick_shortcut.clone(),
+                g.tray_shortcut.clone(),
+                g.clips_shortcut.clone(),
+                c.bar.reserve_space,
+                c.bar.hide,
+            )
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -1874,7 +1974,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.height != now.bar.height {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

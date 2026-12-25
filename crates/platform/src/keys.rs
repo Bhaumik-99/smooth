@@ -2,7 +2,7 @@
 //! rest of the program does, typing stays immediate.
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -18,6 +18,8 @@ pub enum Key {
     Quick,
     Tray,
     Search,
+    /// Win+H (or custom key): the pill / home panel.
+    Home,
     /// Win+V: what was copied.
     Clips,
     /// Alt+Tab pressed; true goes backwards.
@@ -35,6 +37,11 @@ pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
+pub static HOME: AtomicBool = AtomicBool::new(false);
+pub static HOME_VK: AtomicU16 = AtomicU16::new(0x48);
+pub static QUICK_VK: AtomicU16 = AtomicU16::new(0x41);
+pub static TRAY_VK: AtomicU16 = AtomicU16::new(0x42);
+pub static CLIPS_VK: AtomicU16 = AtomicU16::new(0x56);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -79,6 +86,11 @@ struct On {
     alt_tab: bool,
     volume: bool,
     clips: bool,
+    home: bool,
+    home_vk: u16,
+    quick_vk: u16,
+    tray_vk: u16,
+    clips_vk: u16,
     switching: bool,
 }
 
@@ -191,11 +203,12 @@ impl Machine {
         if self.win {
             if !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
                 let k = match vk {
-                    0x56 if on.clips && !self.shift => Some(Key::Clips),
+                    k if k == on.clips_vk && on.clips && !self.shift => Some(Key::Clips),
+                    k if k == on.home_vk && on.home && !self.shift => Some(Key::Home),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
-                    0x41 if !self.shift => Some(Key::Quick),
-                    0x42 if !self.shift => Some(Key::Tray),
+                    k if k == on.quick_vk && !self.shift => Some(Key::Quick),
+                    k if k == on.tray_vk && !self.shift => Some(Key::Tray),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
                     _ => None,
@@ -246,7 +259,18 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-                let on = On { win: WIN.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed), switching: SWITCHING.load(Relaxed) };
+                let on = On {
+                    win: WIN.load(Relaxed),
+                    alt_tab: ALT_TAB.load(Relaxed),
+                    volume: VOLUME.load(Relaxed),
+                    clips: CLIPS.load(Relaxed),
+                    home: HOME.load(Relaxed),
+                    home_vk: HOME_VK.load(Relaxed),
+                    quick_vk: QUICK_VK.load(Relaxed),
+                    tray_vk: TRAY_VK.load(Relaxed),
+                    clips_vk: CLIPS_VK.load(Relaxed),
+                    switching: SWITCHING.load(Relaxed),
+                };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
@@ -324,7 +348,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false };
+    const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, home: true, home_vk: 0x48, quick_vk: 0x41, tray_vk: 0x42, clips_vk: 0x56, switching: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()
     }
@@ -408,8 +432,16 @@ mod tests {
     }
     #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false };
-        let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
+        let off = On { win: false, alt_tab: false, volume: false, clips: false, home: false, ..ALL };
+        let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (0x48, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn home_shortcut_opens_pill_and_remaps() {
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x48, true), (0x48, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Home) });
+        let remapped = On { home_vk: 0x4A, ..ALL };
+        let v = run(&mut Machine::default(), &remapped, &[(LWIN, true), (0x4A, true), (0x4A, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Home) });
     }
 }

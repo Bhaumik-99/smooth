@@ -159,6 +159,11 @@ impl App {
                 self.st.tab = t;
                 self.dirty |= topic::VIEW;
             }
+            Act::StyleTab(t) => {
+                self.set_field(None);
+                self.st.style_tab = t;
+                self.dirty |= topic::VIEW;
+            }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
@@ -318,6 +323,48 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::TrayPin(key) => {
+                if !key.is_empty() {
+                    self.set(|c| {
+                        if c.bar.pinned_tray.contains(&key) {
+                            c.bar.pinned_tray.retain(|k| k != &key);
+                        } else {
+                            c.bar.pinned_tray.push(key);
+                        }
+                    });
+                }
+            }
+            Act::MoveIsland(island, dir) => {
+                self.set(|c| {
+                    if let Some(i) = c.bar.order.iter().position(|x| *x == island) {
+                        let to = (i as isize + dir as isize).clamp(0, c.bar.order.len().saturating_sub(1) as isize) as usize;
+                        if to != i {
+                            let item = c.bar.order.remove(i);
+                            c.bar.order.insert(to, item);
+                        }
+                    }
+                });
+            }
+            Act::ResetConfig => {
+                let mut def = smooth_core::config::Config::default();
+                def.general.welcomed = true;
+                self.set(move |c| *c = def);
+                self.say(tr("Settings reset to defaults"), "");
+            }
+            Act::ExportConfig => {
+                if let Ok(text) = self.st.cfg.to_toml() {
+                    jobs::export_config(&self.link, text);
+                }
+            }
+            Act::ImportConfig => jobs::import_config(&self.link),
+            Act::InstallSelf => match crate::install::install() {
+                Ok(()) => {
+                    self.st.installed = crate::install::is_installed();
+                    self.say(tr("Smooth installed"), tr("Copied to your programs with a Start shortcut"));
+                    self.dirty |= topic::VIEW;
+                }
+                Err(e) => self.say(tr("That did not work"), &e.message()),
+            },
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
@@ -488,7 +535,24 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Settings => {}
+            Field::Shortcut => {
+                let Some((prefix, url)) = text.split_once(' ').map(|(a, b)| (a.trim().to_lowercase(), b.trim().to_string())) else {
+                    if !text.is_empty() {
+                        self.say(tr("Use format: prefix https://…"), "");
+                    }
+                    return;
+                };
+                if prefix.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+                    self.say(tr("Use format: prefix https://…"), "");
+                    return;
+                }
+                clear(self);
+                self.set_field(None);
+                self.set(|c| {
+                    c.search.shortcuts.insert(prefix, url);
+                });
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };
@@ -562,7 +626,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Accent => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -572,6 +636,14 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Accent => {
+                if t.is_empty() || smooth_core::color::Color::parse(&t).is_some() {
+                    let hex = if t.is_empty() { String::new() } else if t.starts_with('#') { t } else { format!("#{t}") };
+                    self.set(|c| c.look.accent = hex);
+                } else {
+                    self.say(tr("Use a 6-digit hex colour like #7aa2f7"), "");
+                }
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

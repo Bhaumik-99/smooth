@@ -1,9 +1,11 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
+use smooth_core::config::{Edge, Hide, Theme};
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
+use std::rc::Rc;
 
 /// Pages of Windows settings people look for, with words they might type.
 const PAGES: &[(&str, &str, char)] = &[
@@ -111,8 +113,12 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
         }
     }
-    if let Some((name, url)) = search::shortcut(q) {
+    if let Some((name, url)) = search::shortcut_with(q, &st.cfg.search.shortcuts) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
+    } else if words.len() == 1 {
+        for (prefix, label) in search::prefix_hints(q, &st.cfg.search.shortcuts) {
+            v.push(hit(&prefix, &label, IconRef::Glyph(g::SEARCH), tr("Shortcut"), Act::Field(Field::Search), 220));
+        }
     }
     for a in &st.apps {
         if let Some(s) = search::score(q, &a.name) {
@@ -121,8 +127,29 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: Vec<(&'static str, char, Act)> = vec![
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
+        ("UI style", g::BRUSH, Act::Open(What::Style)),
+        ("Smooth settings", g::BRUSH, Act::Open(What::Settings(Page::General))),
+        ("Appearance", g::BRUSH, Act::Open(What::Settings(Page::Look))),
+        ("Bar settings", g::APPS, Act::Open(What::Settings(Page::Bar))),
+        ("Home panel", g::HOME, Act::Open(What::Home)),
+        ("Start and search", g::SEARCH, Act::Open(What::Settings(Page::Search))),
+        ("Notifications", g::BELL, Act::Open(What::Settings(Page::Alerts))),
+        ("Shortcuts", g::KEYBOARD, Act::Open(What::Settings(Page::Keys))),
+        ("Tips and shortcuts", g::INFO, Act::Open(What::Welcome(3))),
+        ("AI limits", g::BOLT, Act::Open(What::Settings(Page::Ai))),
+        ("Privacy", g::SHIELD, Act::Open(What::Settings(Page::Privacy))),
+        ("Dark mode", g::MOON, Act::Set(Rc::new(|c| c.look.theme = Theme::Dark))),
+        ("Light mode", g::SUN, Act::Set(Rc::new(|c| c.look.theme = Theme::Light))),
+        ("Auto-hide bar", g::HIDE, Act::Set(Rc::new(|c| c.bar.hide = if c.bar.hide == Hide::Never { Hide::Covered } else { Hide::Never }))),
+        ("Bar at top", g::APPS, Act::Set(Rc::new(|c| c.bar.edge = Edge::Top))),
+        ("Bar at bottom", g::APPS, Act::Set(Rc::new(|c| c.bar.edge = Edge::Bottom))),
+        ("Do not disturb", g::BELL, Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
+        ("Replace the taskbar", g::APPS, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
+        ("Restart Explorer", g::RESTART, Act::RestartExplorer),
+        ("Install Smooth", g::DOWNLOAD, Act::InstallSelf),
+        ("Quit Smooth", g::CLOSE, Act::Quit),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
         ("Restart", g::RESTART, Act::Session(Session::Restart)),
@@ -137,7 +164,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() {
+        if name == "Weather" && st.weather.is_none() || name == "Install Smooth" && st.installed {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {

@@ -3,7 +3,7 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{BarAlign, Density, Dock, Edge, Island};
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -13,18 +13,38 @@ pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
+fn spacing(st: &State) -> (f32, f32) {
+    let base_margin = match st.cfg.look.density {
+        Density::Compact => 5.0,
+        Density::Normal => MARGIN,
+        Density::Spacious => 12.0,
+    };
+    let base_gap = match st.cfg.look.density {
+        Density::Compact => 5.0,
+        Density::Normal => GAP,
+        Density::Spacious => 12.0,
+    };
+    match st.cfg.bar.dock {
+        Dock::Islands => (base_gap, base_margin),
+        Dock::Unified => (2.0, base_margin),
+        Dock::Full => (2.0, 2.0),
+    }
+}
+
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    let (gap, margin) = spacing(st);
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // The apps take what the others leave.
-    let n = st.tasks.len();
+    let n = bar::tasks_for(st, ctx.monitor).len();
+    let slot = bar::slot_w(st);
     loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
+        let (least, room) = (10.0 + slot, ctx.w - margin * 2.0 - others);
+        ctx.apps = fit_apps(n, slot, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -36,7 +56,34 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
-    let mut placed = row(&items, ctx.w, GAP);
+    let mut placed = row(&items, ctx.w, gap);
+    if st.cfg.bar.dock == Dock::Full && grown.is_none() && placed.len() >= 2 {
+        // Spread the outer islands gently toward the edges for a full-width taskbar feel.
+        let total: f32 = placed.iter().map(|p| p.w).sum::<f32>() + gap * (placed.len() - 1) as f32;
+        let extra = (ctx.w - margin * 2.0 - total).max(0.0);
+        if extra > 4.0 {
+            let mut x = margin;
+            let step = extra / (placed.len() - 1) as f32;
+            for p in &mut placed {
+                p.x = x.round();
+                x += p.w + gap + step;
+            }
+        }
+    } else if grown.is_none() && !placed.is_empty() {
+        let shift = match st.cfg.bar.align {
+            BarAlign::Center => 0.0,
+            BarAlign::Left => margin - placed[0].x,
+            BarAlign::Right => {
+                let last = placed.last().unwrap();
+                (ctx.w - margin) - (last.x + last.w)
+            }
+        };
+        if shift.abs() > 0.5 {
+            for p in &mut placed {
+                p.x = (p.x + shift).round();
+            }
+        }
+    }
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -45,16 +92,18 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
         };
-        placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
+        placed = grow(&placed, i, s.0, hold, ctx.w, gap, margin);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
+    let bh = bar::bar_h(st);
+    let ph = bar::pill_base_h(st);
+    let line = if bottom { ctx.h - margin - ph / 2.0 } else { margin + ph / 2.0 };
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
+        let rest = if p.kind == Island::Pill { ph } else { bh };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::size(st, sh, *ctx, Island::Pill).1,
-            _ => bar::H,
+            _ => bh,
         };
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))

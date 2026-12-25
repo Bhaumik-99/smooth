@@ -42,6 +42,15 @@ choice!(
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
+choice!(Preset { Default, Oled, Frosted, Flat, Contrast });
+choice!(Corners { Pill, Rounded, Sharp });
+choice!(Density { Normal, Compact, Spacious });
+choice!(Dock { Islands, Unified, Full });
+choice!(BarAlign { Center, Left, Right });
+choice!(BarHeight { Normal, Slim, Tall });
+choice!(Indicator { Pill, Dot, Line, Glow, None });
+choice!(Shadow { Normal, Off, Soft, Deep });
+choice!(PillIdle { Greeting, Minimal, Clock, Window, Search });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
@@ -133,23 +142,38 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Win+H (or custom key) opens the pill / home panel.
+    pub home_key: bool,
+    pub home_shortcut: String,
+    pub quick_shortcut: String,
+    pub tray_shortcut: String,
+    pub clips_shortcut: String,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Show filter/key hints in Alt+Tab.
+    pub switcher_hint: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
+    pub preset: Preset,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
+    pub corners: Corners,
+    pub density: Density,
+    pub rim: bool,
+    pub shadow: bool,
+    pub shadow_level: Shadow,
+    pub mono_glass: bool,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
@@ -160,9 +184,27 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    pub dock: Dock,
+    pub align: BarAlign,
+    pub height: BarHeight,
+    pub indicator: Indicator,
+    pub pill_idle: PillIdle,
     pub order: Vec<Island>,
     pub all_screens: bool,
     pub hide: Hide,
+    /// Distance from the screen edge (in UI units) where moving the cursor auto-reveals a hidden bar.
+    pub reveal_px: f32,
+    /// Seconds the auto-hidden bar stays visible after the pointer leaves.
+    pub hold_secs: u32,
+    /// Show live window preview popups when hovering app icons.
+    pub previews: bool,
+    /// Show only apps with windows on that monitor (plus pinned apps).
+    pub monitor_apps: bool,
+    /// Tray icon keys pinned directly onto the status island.
+    pub pinned_tray: Vec<String>,
+    pub show_seconds: bool,
+    pub show_date: bool,
+    pub app_badges: bool,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     pub magnify: bool,
@@ -183,6 +225,7 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    pub art_backdrop: bool,
     pub focus_minutes: i64,
 }
 
@@ -201,6 +244,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Custom web search prefixes: `key -> url_prefix` (or URL containing `{q}`).
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -258,10 +303,16 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
+            home_key: true,
+            home_shortcut: "H".into(),
+            quick_shortcut: "A".into(),
+            tray_shortcut: "B".into(),
+            clips_shortcut: "V".into(),
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            switcher_hint: true,
         }
     }
 }
@@ -269,10 +320,17 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            preset: Preset::Default,
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
+            corners: Corners::Pill,
+            density: Density::Normal,
+            rim: true,
+            shadow: true,
+            shadow_level: Shadow::Normal,
+            mono_glass: false,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
@@ -285,9 +343,22 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            dock: Dock::Islands,
+            align: BarAlign::Center,
+            height: BarHeight::Normal,
+            indicator: Indicator::Pill,
+            pill_idle: PillIdle::Greeting,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             hide: Hide::Never,
+            reveal_px: 36.0,
+            hold_secs: 3,
+            previews: true,
+            monitor_apps: false,
+            pinned_tray: vec![],
+            show_seconds: false,
+            show_date: true,
+            app_badges: true,
             reserve_space: true,
             magnify: true,
             labels: true,
@@ -300,7 +371,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, art_backdrop: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -310,7 +381,20 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, shortcuts: BTreeMap::new() }
+    }
+}
+
+/// Convert a shortcut key label (like `"H"`, `"A"`, `"Space"`) into a Windows virtual-key code.
+pub fn shortcut_vk(key: &str, fallback: u16) -> u16 {
+    let k = key.trim();
+    if k.eq_ignore_ascii_case("space") {
+        return 0x20;
+    }
+    let mut chars = k.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphabetic() => c.to_ascii_uppercase() as u16,
+        _ => fallback,
     }
 }
 impl Default for Alerts {
@@ -392,6 +476,8 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.bar.reveal_px = if self.bar.reveal_px.is_finite() { self.bar.reveal_px.clamp(6.0, 120.0) } else { 36.0 };
+        self.bar.hold_secs = self.bar.hold_secs.clamp(1, 30);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -401,8 +487,11 @@ impl Config {
         }
         Config::parse(&t)
     }
+    pub fn to_toml(&self) -> std::io::Result<String> {
+        toml::to_string_pretty(self).map_err(std::io::Error::other)
+    }
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let text = self.to_toml()?;
         crate::store::write_atomic(path, text.as_bytes())
     }
 }

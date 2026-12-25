@@ -97,6 +97,52 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     Some((name, format!("{base}{}", encode(rest))))
 }
 
+/// Checks user-defined search shortcuts first, then the built-in ones.
+pub fn shortcut_with(query: &str, custom: &std::collections::BTreeMap<String, String>) -> Option<(String, String)> {
+    let (key, rest) = query.trim().split_once(' ')?;
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let key_low = key.to_lowercase();
+    if let Some((k, tmpl)) = custom.iter().find(|(k, _)| k.to_lowercase() == key_low) {
+        let enc = encode(rest);
+        let url = if tmpl.contains("{q}") { tmpl.replace("{q}", &enc) } else { format!("{tmpl}{enc}") };
+        return Some((k.clone(), url));
+    }
+    shortcut(query).map(|(n, u)| (n.to_string(), u))
+}
+
+/// Hints for search prefixes when the user has typed only the prefix word.
+pub fn prefix_hints(query: &str, custom: &std::collections::BTreeMap<String, String>) -> Vec<(String, String)> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() || q.contains(' ') {
+        return vec![];
+    }
+    let mut out = vec![];
+    for (k, url) in custom {
+        if k.to_lowercase().starts_with(&q) {
+            let host = url.split("//").nth(1).unwrap_or(url).split('/').next().unwrap_or(url);
+            out.push((format!("{k} …"), host.to_string()));
+        }
+    }
+    const BUILTINS: &[(&str, &str)] = &[
+        ("yt", "YouTube"),
+        ("gh", "GitHub"),
+        ("wiki", "Wikipedia"),
+        ("maps", "Google Maps"),
+        ("so", "Stack Overflow"),
+        ("crates", "crates.io"),
+        ("timer", "Timer (e.g. timer 10)"),
+    ];
+    for (k, name) in BUILTINS {
+        if k.starts_with(&q) && !custom.keys().any(|c| c.eq_ignore_ascii_case(k)) {
+            out.push((format!("{k} …"), (*name).to_string()));
+        }
+    }
+    out
+}
+
 pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }

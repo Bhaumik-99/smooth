@@ -6,13 +6,13 @@ use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const SIZE: (f32, f32) = (520.0, 400.0);
+pub const SIZE: (f32, f32) = (540.0, 420.0);
 
 pub fn draw(ui: &mut Ui, step: u8) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(34.0, 30.0);
     let mut foot = a.cut_bottom(40.0);
-    for i in 0..3u8 {
+    for i in 0..4u8 {
         let on = i == step;
         ui.p.fill(rect(foot.x + i as f32 * 14.0 + if i > step { 14.0 } else { 0.0 }, foot.cy() - 3.5, if on { 21.0 } else { 7.0 }, 7.0), 3.5, if on { c.accent } else { c.track });
     }
@@ -54,7 +54,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(0)));
             ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));
         }
-        _ => {
+        2 => {
             head(ui, &mut a, tr("How deep should it go?"), tr("Everything here can be undone with one click."));
             let g = &st.cfg.general;
             type Row<'a> = (&'a str, &'a str, bool, Act);
@@ -76,7 +76,24 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 ui.toggle(r, pad, 16.0, on, t, act);
             }
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
-            ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);
+            ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(3)));
+        }
+        _ => {
+            head(ui, &mut a, tr("Quick tips"), tr("A few shortcuts and gestures worth knowing."));
+            for (gl, t) in [
+                (g::HOME, tr("Click the pill or press Win+H for music, timer, stash and to-dos")),
+                (g::HIDE, tr("Move the pointer near the bar edge when hidden to reveal it")),
+                (g::APPS, tr("Middle-click an app for a new window, drag previews to move windows")),
+                (g::SEARCH, tr("Type “timer 10”, “yt …”, or “gh …” in Start for quick actions")),
+                (g::STASH, tr("Press Win+V for visual clipboard and Win+A for quick settings")),
+            ] {
+                let mut r = a.cut_top(38.0);
+                ui.p.icon(gl, r.cut_left(22.0), 15.0, c.accent);
+                r.cut_left(12.0);
+                ui.text(t, r, 13.0, 400, c.text);
+            }
+            ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(2)));
+            ui.button(next, None, tr("Done"), Kind::Primary, Act::Close);
         }
     }
 }
