@@ -336,7 +336,10 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.section(tr("Bar order"));
-            l.note(tr("Use the arrows here or drag islands along the bar to arrange them."));
+            l.note(tr("Drag any island anywhere on screen, or drag back to the bar to dock it."));
+            if !cfg.bar.positions.is_empty() {
+                l.button(tr("Reset island positions"), tr("Snap all freely placed islands back to the bar"), tr("Reset"), Act::ResetPositions);
+            }
             let total = cfg.bar.order.len();
             for (idx, i) in cfg.bar.order.iter().copied().enumerate() {
                 if let Some(q) = l.row(island_name(i), "", 76.0) {
@@ -360,6 +363,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             l.toggle(tr("Active app highlight and count badges"), "", cfg.bar.app_badges, |c| c.bar.app_badges ^= true);
             l.toggle(tr("Hover previews"), tr("Show live window previews when pointing at apps"), cfg.bar.previews, |c| c.bar.previews ^= true);
+            l.toggle(tr("Blank area → desktop"), tr("Clicking blank space on the bar returns to the home screen"), cfg.bar.blank_home, |c| c.bar.blank_home ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));

@@ -19,7 +19,7 @@ fn content_height(st: &State) -> f32 {
     match st.style_tab {
         StyleTab::Look => 10.0 * 62.0 + 82.0 + 2.0 * 44.0 + 16.0,
         StyleTab::Bar => {
-            let mut h = 8.0 * 62.0 + 3.0 * 44.0 + 16.0;
+            let mut h = 8.0 * 62.0 + 4.0 * 44.0 + 16.0;
             if st.cfg.bar.hide != Hide::Never {
                 h += 2.0 * 62.0;
             }
@@ -28,7 +28,8 @@ fn content_height(st: &State) -> f32 {
         StyleTab::Islands => {
             let opt = Island::ALL.iter().filter(|i| !i.fixed()).count();
             let active = st.cfg.bar.order.len();
-            26.0 + opt.div_ceil(2) as f32 * 44.0 + 12.0 + 26.0 + active as f32 * 44.0 + 16.0
+            let reset = if st.cfg.bar.positions.is_empty() { 0.0 } else { 44.0 };
+            26.0 + opt.div_ceil(2) as f32 * 44.0 + 12.0 + 26.0 + active as f32 * 44.0 + reset + 16.0
         }
     }
 }
@@ -195,6 +196,7 @@ pub fn body(ui: &mut Ui) {
                     (tr("Magnify icons"), cfg.bar.magnify, |c| c.bar.magnify ^= true),
                     (tr("Hover previews"), cfg.bar.previews, |c| c.bar.previews ^= true),
                     (tr("On every screen"), cfg.bar.all_screens, |c| c.bar.all_screens ^= true),
+                    (tr("Blank area → desktop"), cfg.bar.blank_home, |c| c.bar.blank_home ^= true),
                 ],
             );
         }
@@ -232,6 +234,10 @@ pub fn body(ui: &mut Ui) {
                     ui.icon_button(right, g::RIGHT, tr("Move right"), Act::MoveIsland(i, 1));
                 }
                 ui.text(island_name(i), q, 12.5, 400, c.text);
+            }
+            if !cfg.bar.positions.is_empty() {
+                a.cut_top(8.0);
+                ui.button(a.cut_top(34.0), Some(g::RESTART), tr("Reset island positions"), Kind::Normal, Act::ResetPositions);
             }
         }
     }

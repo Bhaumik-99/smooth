@@ -103,13 +103,13 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
                     Act::Set(Rc::new(|c| c.bar.hide = if c.bar.hide == Hide::Never { Hide::Covered } else { Hide::Never })),
                 ),
                 i(g::SCREEN, if hide_taskbar { tr("Show Windows taskbar") } else { tr("Hide Windows taskbar") }, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
+                i(g::HOME, tr("Show desktop"), Act::ShowDesktop),
                 i(g::INFO, tr("Tips and shortcuts"), Act::Open(What::Welcome(3))),
-                None,
-                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
-                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
-                None,
-                i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            if !st.cfg.bar.positions.is_empty() {
+                v.push(i(g::RESTART, tr("Reset island positions"), Act::ResetPositions));
+            }
+            v.extend([None, i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())), i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer), None, i(g::CLOSE, tr("Quit"), Act::Quit)]);
             v
         }
         Menu::Power => vec![

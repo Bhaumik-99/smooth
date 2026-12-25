@@ -229,6 +229,8 @@ pub enum Act {
     Town(Town),
     Set(Change),
     ResetConfig,
+    ResetPositions,
+    ShowDesktop,
     ExportConfig,
     ImportConfig,
     InstallSelf,

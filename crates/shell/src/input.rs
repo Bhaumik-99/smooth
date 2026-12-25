@@ -38,6 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// Pressed on empty padding of an island; dragging moves it.
+    IslandReady(Island, f32, f32),
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -121,6 +123,14 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (Slot::Bar(Island::Apps), Some(_)) if (y - py).abs() > 26.0 && self.shown.panel.is_none() => {
+                        let place = *place;
+                        self.hide_tip();
+                        self.squeeze(n, Slot::Bar(Island::Apps), false);
+                        self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        self.grab = Grab::Island(Island::Apps);
+                        self.drag_island(n, Island::Apps, x, y);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -128,14 +138,14 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
+                        self.drag_island(n, i, x, y);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -162,9 +172,17 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::IslandReady(i, px, py) => {
+                if (x - px).hypot(y - py) > ISLAND_DRAG {
+                    let i = *i;
+                    self.hide_tip();
+                    self.grab = Grab::Island(i);
+                    self.drag_island(n, i, x, y);
+                }
+            }
             Grab::Island(i) => {
                 let i = *i;
-                self.drag_island(n, i, x);
+                self.drag_island(n, i, x, y);
             }
             Grab::Window => {}
         }
@@ -343,11 +361,27 @@ impl App {
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
         }
-        let Some((slot, place)) = hit else { return };
+        let Some((slot, place)) = hit else {
+            // Clicked the blank area along the bar strip.
+            if button == Button::Right {
+                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if button == Button::Left && self.st.cfg.bar.blank_home {
+                self.close(false);
+                keys::show_desktop();
+            }
+            return;
+        };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            // On an empty part of the bar the right button still means the bar's menu.
+            // On an empty part of an island: right click opens bar menu, left drag moves the island.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if let (Slot::Bar(i), Button::Left) = (slot, button) {
+                if self.is_island(n, slot) && self.shown.panel.is_none() {
+                    win::capture(Some(h));
+                    self.grab = Grab::IslandReady(i, x, y);
+                } else {
+                    self.set_field(self.home_field());
+                }
             } else {
                 self.set_field(self.home_field());
             }
@@ -454,6 +488,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::IslandReady(..) => {}
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -482,6 +517,7 @@ impl App {
                     self.drop_app(n, &id);
                 }
             }
+            Grab::IslandReady(..) => {}
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -567,17 +603,36 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
-        self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
-        order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
-        order.insert(at, i);
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
+    fn drag_island(&mut self, n: usize, i: Island, x: f32, y: f32) {
+        let ctx = self.screens[n].ctx;
+        let ph = crate::views::bar::pill_base_h(&self.st);
+        let bar_y = if self.st.cfg.bar.edge == smooth_core::config::Edge::Bottom { ctx.h - crate::layout::MARGIN - ph / 2.0 } else { crate::layout::MARGIN + ph / 2.0 };
+        if (y - bar_y).abs() <= 68.0 {
+            self.shown.held = Some((i, x, bar_y));
+            self.dirty |= topic::VIEW;
+            // Snap back into the bar row and reorder among docked islands.
+            let next =
+                self.screens[n].bar.iter().filter(|b| b.0 != i && !self.st.cfg.bar.positions.contains_key(&b.0) && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+            let mut order = self.st.cfg.bar.order.clone();
+            order.retain(|o| *o != i);
+            let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
+            order.insert(at, i);
+            let detached = self.st.cfg.bar.positions.contains_key(&i);
+            if order != self.st.cfg.bar.order || detached {
+                self.set(|c| {
+                    c.bar.positions.remove(&i);
+                    c.bar.order = order;
+                });
+            }
+        } else {
+            // Free 2D placement anywhere on the screen.
+            self.shown.held = Some((i, x, y));
+            self.dirty |= topic::VIEW;
+            let rx = (x / ctx.w.max(1.0)).clamp(0.0, 1.0);
+            let ry = (y / ctx.h.max(1.0)).clamp(0.0, 1.0);
+            self.set(|c| {
+                c.bar.positions.insert(i, (rx, ry));
+            });
         }
     }
 

@@ -105,8 +105,8 @@ pub struct Shown {
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
-    /// An island under the pointer while it is being dragged, and the pointer's place.
-    pub held: Option<(Island, f32)>,
+    /// An island under the pointer while it is being dragged, and the pointer's `(x, y)` place.
+    pub held: Option<(Island, f32, f32)>,
     pub cargo: Option<Cargo>,
 }
 
@@ -301,9 +301,10 @@ impl Overlay {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
         }
-        if let Some((i, x)) = shown.held {
+        if let Some((i, hx, hy)) = shown.held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
-                p.1.x = x - p.1.w / 2.0;
+                p.1.x = (hx - p.1.w / 2.0).clamp(layout::MARGIN, (self.ctx.w - p.1.w - layout::MARGIN).max(layout::MARGIN));
+                p.1.y = (hy - p.1.h / 2.0).clamp(layout::MARGIN, (self.ctx.h - p.1.h - layout::MARGIN).max(layout::MARGIN));
             }
         }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -518,8 +519,13 @@ impl Overlay {
             let strip = (3.0 * k).round().max(3.0) as i32;
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
+        } else if self.side == Side::Here && !self.kept_off && st.cfg.bar.blank_home {
+            // Clicking the blank area along the bar strip returns to the home screen (Show Desktop).
+            let strip = ((views::bar::pill_base_h(st) + layout::MARGIN * 2.0) * k).round() as i32;
+            let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
+            v.push((0, y, self.m.w, y + strip, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
+        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_)) && !st.cfg.bar.positions.contains_key(&b.0)).map(|b| b.1.rect).collect();
         for r in resting {
             let r = px(self.to_the_edge(st, r), k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
@@ -590,7 +596,8 @@ impl Overlay {
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
-            let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
+            let docked = matches!(s, Slot::Bar(i) if !st.cfg.bar.positions.contains_key(&i));
+            let below = || (docked && matches!(f.what, What::Island(_))).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
             let (lx, ly) = f.local(x, y).or_else(below)?;
             Some((s, f.page.hit(lx, ly)))
         })

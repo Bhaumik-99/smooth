@@ -198,6 +198,10 @@ pub struct Bar {
     pub hold_secs: u32,
     /// Show live window preview popups when hovering app icons.
     pub previews: bool,
+    /// Left-clicking blank area of the bar returns to the desktop (home screen).
+    pub blank_home: bool,
+    /// Custom free `(x, y)` screen fractions (`0.0..=1.0`) for dragged islands.
+    pub positions: BTreeMap<Island, (f32, f32)>,
     /// Show only apps with windows on that monitor (plus pinned apps).
     pub monitor_apps: bool,
     /// Tray icon keys pinned directly onto the status island.
@@ -354,6 +358,8 @@ impl Default for Bar {
             reveal_px: 36.0,
             hold_secs: 3,
             previews: true,
+            blank_home: true,
+            positions: BTreeMap::new(),
             monitor_apps: false,
             pinned_tray: vec![],
             show_seconds: false,
@@ -478,6 +484,14 @@ impl Config {
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.bar.reveal_px = if self.bar.reveal_px.is_finite() { self.bar.reveal_px.clamp(6.0, 120.0) } else { 36.0 };
         self.bar.hold_secs = self.bar.hold_secs.clamp(1, 30);
+        self.bar.positions.retain(|i, (x, y)| {
+            let ok = self.bar.order.contains(i) && x.is_finite() && y.is_finite();
+            if ok {
+                *x = x.clamp(0.0, 1.0);
+                *y = y.clamp(0.0, 1.0);
+            }
+            ok
+        });
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };

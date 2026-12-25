@@ -351,6 +351,14 @@ impl App {
                 self.set(move |c| *c = def);
                 self.say(tr("Settings reset to defaults"), "");
             }
+            Act::ResetPositions => {
+                self.set(|c| c.bar.positions.clear());
+                self.say(tr("Island positions reset"), "");
+            }
+            Act::ShowDesktop => {
+                self.close(false);
+                smooth_platform::keys::show_desktop();
+            }
             Act::ExportConfig => {
                 if let Ok(text) = self.st.cfg.to_toml() {
                     jobs::export_config(&self.link, text);

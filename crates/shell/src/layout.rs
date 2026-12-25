@@ -36,28 +36,36 @@ fn spacing(st: &State) -> (f32, f32) {
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let (gap, margin) = spacing(st);
     let order = &st.cfg.bar.order;
-    let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    let pos = &st.cfg.bar.positions;
+    let docked: Vec<Island> = order.iter().copied().filter(|i| !pos.contains_key(i)).collect();
+    let floating: Vec<Island> = order.iter().copied().filter(|i| pos.contains_key(i)).collect();
+    let mid = docked.iter().position(|i| *i == Island::Pill).unwrap_or(docked.len() / 2);
+    let mut items: Vec<_> = docked.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // The apps take what the others leave.
     let n = bar::tasks_for(st, ctx.monitor).len();
     let slot = bar::slot_w(st);
-    loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
-        let (least, room) = (10.0 + slot, ctx.w - margin * 2.0 - others);
-        ctx.apps = fit_apps(n, slot, least, room);
-        if ctx.apps >= n.min(4) && room >= least {
-            break;
+    if docked.contains(&Island::Apps) {
+        loop {
+            let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
+            let (least, room) = (10.0 + slot, ctx.w - margin * 2.0 - others);
+            ctx.apps = fit_apps(n, slot, least, room);
+            if ctx.apps >= n.min(4) && room >= least {
+                break;
+            }
+            // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
+            let far = |i: &Item<Island>| docked.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
+            let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
+            items.retain(|i| i.kind != out);
         }
-        // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
-        let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
-        let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
-        items.retain(|i| i.kind != out);
+        for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
+            i.w = bar::size(st, sh, *ctx, Island::Apps).0;
+        }
+    } else {
+        ctx.apps = fit_apps(n, slot, 10.0 + slot, ctx.w - margin * 2.0);
     }
-    for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
-        i.w = bar::size(st, sh, *ctx, Island::Apps).0;
-    }
+    let docked_grown = grown.filter(|(i, _)| docked.contains(i));
     let mut placed = row(&items, ctx.w, gap);
-    if st.cfg.bar.dock == Dock::Full && grown.is_none() && placed.len() >= 2 {
+    if st.cfg.bar.dock == Dock::Full && docked_grown.is_none() && placed.len() >= 2 {
         // Spread the outer islands gently toward the edges for a full-width taskbar feel.
         let total: f32 = placed.iter().map(|p| p.w).sum::<f32>() + gap * (placed.len() - 1) as f32;
         let extra = (ctx.w - margin * 2.0 - total).max(0.0);
@@ -69,7 +77,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
                 x += p.w + gap + step;
             }
         }
-    } else if grown.is_none() && !placed.is_empty() {
+    } else if docked_grown.is_none() && !placed.is_empty() {
         let shift = match st.cfg.bar.align {
             BarAlign::Center => 0.0,
             BarAlign::Left => margin - placed[0].x,
@@ -84,9 +92,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             }
         }
     }
-    if let Some((i, s)) = grown {
+    if let Some((i, s)) = docked_grown {
         // A panel stays over its island, and one from the side opens away from the pill.
-        let at = order.iter().position(|o| *o == i).unwrap_or(mid);
+        let at = docked.iter().position(|o| *o == i).unwrap_or(mid);
         let hold = match at.cmp(&mid) {
             Ordering::Less => 1.0,
             Ordering::Equal => 0.5,
@@ -100,7 +108,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let line = if bottom { ctx.h - margin - ph / 2.0 } else { margin + ph / 2.0 };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { ph } else { bh };
-        let h = match grown {
+        let h = match docked_grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::size(st, sh, *ctx, Island::Pill).1,
             _ => bh,
@@ -108,14 +116,44 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
-    placed.into_iter().map(place).collect()
+    let mut out: Vec<(Island, Rect)> = placed.into_iter().map(place).collect();
+    for i in floating {
+        let Some(&(rx, ry)) = pos.get(&i) else { continue };
+        let (bw, bh_i) = bar::size(st, sh, *ctx, i);
+        let (w, h) = match grown {
+            Some((g, s)) if g == i => s,
+            _ => (bw, bh_i),
+        };
+        let cx = rx * ctx.w;
+        let cy = ry * ctx.h;
+        let x = (cx - w / 2.0).clamp(margin, (ctx.w - w - margin).max(margin)).round();
+        // When a floating island grows into a panel, expand downward if near the top, upward otherwise.
+        let y = if grown.is_some_and(|(g, _)| g == i) {
+            if cy < ctx.h * 0.45 {
+                (cy - bh_i / 2.0).clamp(margin, (ctx.h - h - margin).max(margin)).round()
+            } else {
+                (cy + bh_i / 2.0 - h).clamp(margin, (ctx.h - h - margin).max(margin)).round()
+            }
+        } else {
+            (cy - h / 2.0).clamp(margin, (ctx.h - h - margin).max(margin)).round()
+        };
+        out.push((i, rect(x, y, w, h)));
+    }
+    out
 }
 
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
     let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let open_up = if from.cy() < ctx.h * 0.4 {
+        false
+    } else if from.cy() > ctx.h * 0.6 {
+        true
+    } else {
+        st.cfg.bar.edge == Edge::Bottom
+    };
+    let y = if open_up { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom() + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.

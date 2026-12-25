@@ -148,6 +148,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Do not disturb", g::BELL, Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         ("Replace the taskbar", g::APPS, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
         ("Restart Explorer", g::RESTART, Act::RestartExplorer),
+        ("Show desktop", g::HOME, Act::ShowDesktop),
+        ("Reset island positions", g::RESTART, Act::ResetPositions),
         ("Install Smooth", g::DOWNLOAD, Act::InstallSelf),
         ("Quit Smooth", g::CLOSE, Act::Quit),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
