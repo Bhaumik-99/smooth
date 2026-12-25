@@ -638,7 +638,13 @@ impl App {
             Field::Font => self.set(|c| c.look.font = t),
             Field::Accent => {
                 if t.is_empty() || smooth_core::color::Color::parse(&t).is_some() {
-                    let hex = if t.is_empty() { String::new() } else if t.starts_with('#') { t } else { format!("#{t}") };
+                    let hex = if t.is_empty() {
+                        String::new()
+                    } else if t.starts_with('#') {
+                        t
+                    } else {
+                        format!("#{t}")
+                    };
                     self.set(|c| c.look.accent = hex);
                 } else {
                     self.say(tr("Use a 6-digit hex colour like #7aa2f7"), "");

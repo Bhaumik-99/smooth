@@ -160,7 +160,13 @@ impl Palette {
                 text: if high_contrast { Color::WHITE } else { rgb(0xf6f6f8) },
                 dim: Color::WHITE.alpha(if high_contrast { 0.85 } else { 0.66 }),
                 faint: Color::WHITE.alpha(if high_contrast { 0.62 } else { 0.42 }),
-                card: Color::WHITE.alpha(if oled { 0.05 } else if high_contrast { 0.11 } else { 0.065 }),
+                card: Color::WHITE.alpha(if oled {
+                    0.05
+                } else if high_contrast {
+                    0.11
+                } else {
+                    0.065
+                }),
                 track: Color::WHITE.alpha(if high_contrast { 0.20 } else { 0.12 }),
                 well: Color::WHITE.alpha(if oled { 0.05 } else { 0.065 }),
                 raised: Color::WHITE.alpha(if high_contrast { 0.24 } else { 0.17 }),
@@ -170,7 +176,13 @@ impl Palette {
                 on_accent,
                 tint: (base.alpha(alpha), deep.alpha((alpha + 0.08).min(0.98))),
                 solid: if oled { rgb(0x020204) } else { Color::from_hsl(h, 0.10 * sat, 0.09) },
-                rim: Color::WHITE.alpha(if high_contrast { 0.42 } else if oled { 0.12 } else { 0.16 }),
+                rim: Color::WHITE.alpha(if high_contrast {
+                    0.42
+                } else if oled {
+                    0.12
+                } else {
+                    0.16
+                }),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),

@@ -266,13 +266,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Status => {
             f.gap(6.0);
-            let pinned_tray: Vec<usize> = st
-                .tray
-                .iter()
-                .enumerate()
-                .filter(|(i, t)| !t.hidden && !t.of_windows() && t.image.is_some() && st.cfg.bar.pinned_tray.contains(&st.tray_key(*i)))
-                .map(|(i, _)| i)
-                .collect();
+            let pinned_tray: Vec<usize> =
+                st.tray.iter().enumerate().filter(|(i, t)| !t.hidden && !t.of_windows() && t.image.is_some() && st.cfg.bar.pinned_tray.contains(&st.tray_key(*i))).map(|(i, _)| i).collect();
             for idx in pinned_tray {
                 let tip = st.tray_name(idx);
                 f.add(28.0, |ui, r| {
@@ -473,12 +468,7 @@ pub fn tasks_for(st: &State, monitor: isize) -> Vec<usize> {
     if !st.cfg.bar.monitor_apps || monitor == 0 {
         return (0..st.tasks.len()).collect();
     }
-    st.tasks
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| t.pinned || t.windows.iter().any(|h| st.wins.iter().any(|w| w.hwnd == *h && w.monitor == monitor)))
-        .map(|(i, _)| i)
-        .collect()
+    st.tasks.iter().enumerate().filter(|(_, t)| t.pinned || t.windows.iter().any(|h| st.wins.iter().any(|w| w.hwnd == *h && w.monitor == monitor))).map(|(i, _)| i).collect()
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -529,7 +519,16 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             }
             if !t.windows.is_empty() && st.cfg.bar.indicator != Indicator::None && st.cfg.bar.indicator != Indicator::Glow {
                 let (w, h) = match st.cfg.bar.indicator {
-                    Indicator::Pill => (if on { 16.0 } else if t.windows.len() > 1 { 9.0 } else { 4.0 }, 3.4),
+                    Indicator::Pill => (
+                        if on {
+                            16.0
+                        } else if t.windows.len() > 1 {
+                            9.0
+                        } else {
+                            4.0
+                        },
+                        3.4,
+                    ),
                     Indicator::Dot => (if on { 5.5 } else { 4.0 }, if on { 5.5 } else { 4.0 }),
                     Indicator::Line => (if on { slot - 14.0 } else { 14.0 }, 2.6),
                     _ => (0.0, 0.0),

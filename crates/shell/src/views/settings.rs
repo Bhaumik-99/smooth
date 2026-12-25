@@ -404,9 +404,14 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Web shortcuts"));
             for (prefix, url) in &cfg.search.shortcuts {
                 let gone = prefix.clone();
-                l.button(prefix, &short_url(url), tr("Remove"), Act::Set(Rc::new(move |c| {
-                    c.search.shortcuts.remove(&gone);
-                })));
+                l.button(
+                    prefix,
+                    &short_url(url),
+                    tr("Remove"),
+                    Act::Set(Rc::new(move |c| {
+                        c.search.shortcuts.remove(&gone);
+                    })),
+                );
             }
             l.field(tr("Add shortcut"), tr("Type prefix and URL, e.g. r https://reddit.com/search?q="), Field::Shortcut, "r https://…");
             l.section(tr("Good to know"));

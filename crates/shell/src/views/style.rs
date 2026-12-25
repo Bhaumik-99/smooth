@@ -65,7 +65,9 @@ fn pick(ui: &mut Ui, a: &mut Rect, label: &str, items: &[(String, bool, Act)]) {
     a.cut_top(6.0);
 }
 
-fn toggle_grid(ui: &mut Ui, a: &mut Rect, toggles: &[(&str, bool, fn(&mut Config))]) {
+type Toggle<'a> = (&'a str, bool, fn(&mut Config));
+
+fn toggle_grid(ui: &mut Ui, a: &mut Rect, toggles: &[Toggle]) {
     let c = ui.c;
     for pair in toggles.chunks(2) {
         let cols = a.cut_top(40.0).columns(2, 8.0);
@@ -105,10 +107,7 @@ pub fn body(ui: &mut Ui) {
             // Accent colour palette (Auto + 12 rich swatches across 2 rows)
             ui.text(tr("Accent"), a.cut_top(22.0).inset(4.0, 0.0), 12.0, 600, c.dim);
             let cur = cfg.look.accent.clone();
-            let palette = [
-                ["", "#7aa2f7", "#6366f1", "#a78bfa", "#ec4899", "#f43f5e", "#fb923c"],
-                ["#facc15", "#84cc16", "#4ade80", "#10b981", "#2dd4bf", "#38bdf8", "#e2e8f0"],
-            ];
+            let palette = [["", "#7aa2f7", "#6366f1", "#a78bfa", "#ec4899", "#f43f5e", "#fb923c"], ["#facc15", "#84cc16", "#4ade80", "#10b981", "#2dd4bf", "#38bdf8", "#e2e8f0"]];
             for row_hex in palette {
                 let row = a.cut_top(30.0);
                 let cols = row.columns(row_hex.len(), 6.0);
@@ -180,12 +179,7 @@ pub fn body(ui: &mut Ui) {
                     (tr("Wide").to_string(), cur > 48.0, Act::Set(Rc::new(|c| c.bar.reveal_px = 64.0))),
                 ];
                 pick(ui, &mut a, tr("Reveal sensitivity"), &items);
-                pick(
-                    ui,
-                    &mut a,
-                    tr("Stay visible for"),
-                    segs!(cfg.bar.hold_secs, bar.hold_secs; "1 s" => 1, "3 s" => 3, "5 s" => 5, "10 s" => 10),
-                );
+                pick(ui, &mut a, tr("Stay visible for"), segs!(cfg.bar.hold_secs, bar.hold_secs; "1 s" => 1, "3 s" => 3, "5 s" => 5, "10 s" => 10));
             }
 
             pick(ui, &mut a, tr("Clock"), segs!(cfg.general.clock, general.clock; tr("Auto") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));

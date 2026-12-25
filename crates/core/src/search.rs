@@ -126,15 +126,8 @@ pub fn prefix_hints(query: &str, custom: &std::collections::BTreeMap<String, Str
             out.push((format!("{k} …"), host.to_string()));
         }
     }
-    const BUILTINS: &[(&str, &str)] = &[
-        ("yt", "YouTube"),
-        ("gh", "GitHub"),
-        ("wiki", "Wikipedia"),
-        ("maps", "Google Maps"),
-        ("so", "Stack Overflow"),
-        ("crates", "crates.io"),
-        ("timer", "Timer (e.g. timer 10)"),
-    ];
+    const BUILTINS: &[(&str, &str)] =
+        &[("yt", "YouTube"), ("gh", "GitHub"), ("wiki", "Wikipedia"), ("maps", "Google Maps"), ("so", "Stack Overflow"), ("crates", "crates.io"), ("timer", "Timer (e.g. timer 10)")];
     for (k, name) in BUILTINS {
         if k.starts_with(&q) && !custom.keys().any(|c| c.eq_ignore_ascii_case(k)) {
             out.push((format!("{k} …"), (*name).to_string()));
